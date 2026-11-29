@@ -163,3 +163,29 @@ func TestBrokenSnapshotWritesNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphOutStreamsDeterministically(t *testing.T) {
+	r := newOutRun(t)
+	graphA := filepath.Join(r.dir, "graph-a.txt")
+	graphB := filepath.Join(r.dir, "graph-b.txt")
+	if code, stderr := r.run(t, "-json-format", "v2", "-graph-out", graphA); code != 0 {
+		t.Fatalf("first run code %d: %s", code, stderr)
+	}
+	jsonFirst := fileSHA(t, r.json)
+	if code, stderr := r.run(t, "-json-format", "v2", "-graph-out", graphB); code != 0 {
+		t.Fatalf("second run code %d: %s", code, stderr)
+	}
+	if fileSHA(t, r.json) != jsonFirst {
+		t.Errorf("results.json changed between two runs with -graph-out")
+	}
+	if fileSHA(t, graphA) != fileSHA(t, graphB) {
+		t.Errorf("streamed -graph-out differs between two runs")
+	}
+	raw, err := os.ReadFile(graphA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(raw), "# ariadne-callgraph-") {
+		t.Errorf("unexpected graph-out header: %q", string(raw[:min(len(raw), 40)]))
+	}
+}
