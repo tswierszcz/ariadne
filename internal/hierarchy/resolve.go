@@ -27,9 +27,8 @@ func (h *Hierarchy) resolveBy(fqcn string, match func(*ClassInfo) bool) (declari
 			}
 		}
 	}
-	for len(queue) > 0 {
-		iface := queue[0]
-		queue = queue[1:]
+	for head := 0; head < len(queue); head++ {
+		iface := queue[head]
 		ci, ok := h.classes[iface]
 		if !ok {
 			continue
