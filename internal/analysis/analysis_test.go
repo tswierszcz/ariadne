@@ -123,3 +123,21 @@ func mustID(t *testing.T, g *callgraph.Graph, owner, name, desc string) uint32 {
 	}
 	return id
 }
+
+func TestHelpers_splitMethodKeyAndJoinOr(t *testing.T) {
+	owner, name, desc, ok := splitMethodKey("com.example.App#run(Ljava/lang/String;)V")
+	if !ok || owner != "com.example.App" || name != "run" || desc != "(Ljava/lang/String;)V" {
+		t.Fatalf("splitMethodKey = (%q, %q, %q, %v)", owner, name, desc, ok)
+	}
+	for _, bad := range []string{"", "com.example.App", "com.example.App#run"} {
+		if _, _, _, ok := splitMethodKey(bad); ok {
+			t.Errorf("splitMethodKey(%q) unexpectedly succeeded", bad)
+		}
+	}
+	if got := joinOr(nil); got != "nothing" {
+		t.Errorf("joinOr(nil) = %q, want nothing", got)
+	}
+	if got := joinOr([]string{"a", "b"}); got != "a, b" {
+		t.Errorf("joinOr([a b]) = %q, want %q", got, "a, b")
+	}
+}

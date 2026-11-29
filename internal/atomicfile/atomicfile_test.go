@@ -2,6 +2,7 @@ package atomicfile
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,5 +91,42 @@ func TestRenameFailureNamesReplaced(t *testing.T) {
 	}
 	if read(t, a) != "A" || read(t, b) != "<missing>" || len(leftovers(t, dir)) != 0 {
 		t.Errorf("a=%q b=%q leftovers=%v", read(t, a), read(t, b), leftovers(t, dir))
+	}
+}
+
+func TestAddWriterStreamsAndRollsBackOnError(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "report.md"), filepath.Join(dir, "graph.txt")
+	os.WriteFile(a, []byte("old report"), 0o644)
+
+	var s Set
+	s.Add(a, []byte("new report"))
+	s.AddWriter(b, func(w io.Writer) error {
+		_, err := io.WriteString(w, "stale")
+		return err
+	})
+	s.AddWriter(b, func(w io.Writer) error {
+		_, err := io.WriteString(w, "streamed graph")
+		return err
+	})
+	if err := s.Commit(); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	if read(t, a) != "new report" || read(t, b) != "streamed graph" || len(leftovers(t, dir)) != 0 {
+		t.Fatalf("a=%q b=%q leftovers=%v", read(t, a), read(t, b), leftovers(t, dir))
+	}
+
+	var failing Set
+	failing.Add(a, []byte("newer report"))
+	failing.AddWriter(b, func(w io.Writer) error {
+		_, _ = io.WriteString(w, "partial")
+		return errors.New("stream boom")
+	})
+	err := failing.Commit()
+	if err == nil || !strings.Contains(err.Error(), "stream boom") || !strings.Contains(err.Error(), "no output file was replaced") {
+		t.Fatalf("failing Commit err = %v", err)
+	}
+	if read(t, a) != "new report" || read(t, b) != "streamed graph" || len(leftovers(t, dir)) != 0 {
+		t.Fatalf("after rollback a=%q b=%q leftovers=%v", read(t, a), read(t, b), leftovers(t, dir))
 	}
 }

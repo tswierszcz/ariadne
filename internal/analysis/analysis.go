@@ -229,9 +229,8 @@ func reachableNodes(g *callgraph.Graph, roots []uint32) []uint32 {
 	seen := make(map[uint32]bool)
 	queue := append([]uint32(nil), roots...)
 	out := make([]uint32, 0, len(queue))
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
+	for head := 0; head < len(queue); head++ {
+		id := queue[head]
 		if seen[id] {
 			continue
 		}
@@ -247,38 +246,22 @@ func reachableNodes(g *callgraph.Graph, roots []uint32) []uint32 {
 }
 
 func splitMethodKey(key string) (string, string, string, bool) {
-	hash := -1
-	for i := 0; i < len(key); i++ {
-		if key[i] == '#' {
-			hash = i
-			break
-		}
-	}
-	if hash < 0 {
+	owner, rest, ok := strings.Cut(key, "#")
+	if !ok {
 		return "", "", "", false
 	}
-	open := -1
-	for i := hash + 1; i < len(key); i++ {
-		if key[i] == '(' {
-			open = i
-			break
-		}
-	}
+	open := strings.IndexByte(rest, '(')
 	if open < 0 {
 		return "", "", "", false
 	}
-	return key[:hash], key[hash+1 : open], key[open:], true
+	return owner, rest[:open], rest[open:], true
 }
 
 func joinOr(names []string) string {
 	if len(names) == 0 {
 		return "nothing"
 	}
-	out := names[0]
-	for _, n := range names[1:] {
-		out += ", " + n
-	}
-	return out
+	return strings.Join(names, ", ")
 }
 
 func appendUnique(in []string, value string) []string {

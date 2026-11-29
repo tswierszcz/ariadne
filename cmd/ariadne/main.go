@@ -2337,11 +2337,12 @@ func scanCVEs(ctx context.Context, cfg config, stdout io.Writer, static *staticR
 	outputs.Add(static.cfg.out, []byte(rendered))
 	outputs.Add(static.cfg.jsonOut, resultsBytes)
 	if static.cfg.graphOut != "" {
-		var gb strings.Builder
-		if err := callgraph.Write(&gb, graphNow); err != nil {
-			return fmt.Errorf("writing call graph: %w", err)
-		}
-		outputs.Add(static.cfg.graphOut, []byte(gb.String()))
+		outputs.AddWriter(static.cfg.graphOut, func(w io.Writer) error {
+			if err := callgraph.Write(w, graphNow); err != nil {
+				return fmt.Errorf("writing call graph: %w", err)
+			}
+			return nil
+		})
 	}
 	if static.cfg.runtimeFilter != "" {
 		outputs.Add(static.cfg.runtimeFilter, runtimeFilterSel.jfcFile(static.cfg.runtimeStatus))
