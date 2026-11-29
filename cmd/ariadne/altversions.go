@@ -206,7 +206,7 @@ func (d altVersionDeps) rerunVersion(ctx context.Context, s *component.AltVersio
 	}
 	defer st.cleanup()
 	inst := ""
-	for _, in := range st.components.Instances {
+	for _, in := range st.inputs.components.Instances {
 		if in.GAV != nil && *in.GAV == gav && in.EmbeddedPath == "" {
 			inst = in.ID
 		}
@@ -217,7 +217,7 @@ func (d altVersionDeps) rerunVersion(ctx context.Context, s *component.AltVersio
 	}
 	sum := sha256.Sum256(jar)
 	v.Basis = fmt.Sprintf(altRerunBasis, gav, fmt.Sprintf("%x", sum[:6]), s.Package+":"+s.InstanceVersion)
-	for _, r := range st.engine.Analyze(affecting, vm) {
+	for _, r := range st.graph.engine.Analyze(affecting, vm) {
 		for _, f := range r.Findings {
 			if f.Instance != inst {
 				continue

@@ -176,11 +176,11 @@ type Resolver struct {
 }
 
 // NewResolver builds a Resolver from an already-loaded manual table (see
-// LoadManual); httpClient may be nil to use http.DefaultClient.
+// LoadManual); HTTPClient defaults to httpcache.DefaultHTTPClient().
 func NewResolver(manual map[string][]string, cache *httpcache.Cache) *Resolver {
 	return &Resolver{
 		Manual:           manual,
-		HTTPClient:       http.DefaultClient,
+		HTTPClient:       httpcache.DefaultHTTPClient(),
 		Cache:            cache,
 		GithubBaseURL:    "https://github.com",
 		RawBaseURL:       "https://raw.githubusercontent.com",

@@ -21,7 +21,7 @@ type ChatMessage struct {
 type LLMClient struct{ c *llmClient }
 
 // NewLLMClient builds an LLMClient talking to cfg's endpoint. httpClient
-// may be nil to use http.DefaultClient.
+// may be nil to use httpcache.DefaultLLMHTTPClient().
 func NewLLMClient(cfg LLMConfig, httpClient *http.Client) *LLMClient {
 	return &LLMClient{c: newLLMClient(cfg, httpClient)}
 }

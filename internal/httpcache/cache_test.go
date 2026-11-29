@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestCacheSetGet(t *testing.T) {
@@ -179,5 +181,96 @@ func TestGetTracesHitsWhenRequested(t *testing.T) {
 	b, err := os.ReadFile(trace)
 	if err != nil || string(b) != "k1\n" {
 		t.Errorf("trace = %q (%v), want only the hit", b, err)
+	}
+}
+
+func TestDefaultHTTPClientsHaveTimeouts(t *testing.T) {
+	if c := DefaultHTTPClient(); c == nil || c.Timeout <= 0 {
+		t.Fatalf("DefaultHTTPClient().Timeout = %v, want positive timeout", c)
+	}
+	if c := DefaultLLMHTTPClient(); c == nil || c.Timeout <= 0 {
+		t.Fatalf("DefaultLLMHTTPClient().Timeout = %v, want positive timeout", c)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(500 * time.Millisecond):
+			w.Write([]byte("late"))
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+
+	c, err := New(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Fetch(NewHTTPClient(50*time.Millisecond), c, Key("GET", srv.URL), KindOSV, req)
+	if err == nil {
+		t.Fatal("expected timeout error from slow server")
+	}
+}
+
+type stubReplayer struct {
+	obs Observation
+}
+
+func (s stubReplayer) Lookup(_, _ string) (Observation, []byte, bool, error) {
+	return s.obs, nil, true, nil
+}
+
+func TestStatusErrorAndHasStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/notfound" {
+			http.Error(w, "missing", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "slow down", http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	c, err := New(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req404, _ := http.NewRequest(http.MethodGet, srv.URL+"/notfound", nil)
+	_, err404 := Fetch(srv.Client(), c, Key("GET", srv.URL+"/notfound"), KindOSV, req404)
+	if !HasStatus(err404, http.StatusNotFound) {
+		t.Fatalf("HasStatus(err404, 404) = false, err = %v", err404)
+	}
+	if HasStatus(err404, http.StatusTooManyRequests) {
+		t.Fatalf("HasStatus(err404, 429) = true, want false")
+	}
+	var se *StatusError
+	if !errors.As(err404, &se) || se.StatusCode != http.StatusNotFound || !strings.Contains(se.Body, "missing") {
+		t.Fatalf("StatusError = %+v, want 404 with body", se)
+	}
+
+	req429, _ := http.NewRequest(http.MethodGet, srv.URL+"/limit", nil)
+	_, err429 := Fetch(srv.Client(), c, Key("GET", srv.URL+"/limit"), KindOSV, req429)
+	if !HasStatus(err429, http.StatusTooManyRequests) {
+		t.Fatalf("HasStatus(err429, 429) = false, err = %v", err429)
+	}
+
+	// Replayed error observations preserve HasStatus compatibility without
+	// changing snapshot manifest schema.
+	replayCache, err := New(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []string{err404.Error(), "HTTP 404"} {
+		replayCache.SetReplay(stubReplayer{obs: Observation{
+			Outcome: OutcomeError, ErrClass: "other", Error: msg,
+		}})
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/notfound", nil)
+		_, rerr := Fetch(nil, replayCache, "k", KindOSV, req)
+		if !HasStatus(rerr, http.StatusNotFound) {
+			t.Fatalf("replayed HasStatus(%q, 404) = false, err = %v", msg, rerr)
+		}
 	}
 }

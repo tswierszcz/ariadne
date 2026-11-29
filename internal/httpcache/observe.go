@@ -3,6 +3,8 @@ package httpcache
 import (
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // Observation is the outcome of one cache lookup, recorded for a data
@@ -125,6 +127,32 @@ func (c *Cache) fromReplay(key string, kind Kind) ([]byte, bool, error) {
 		base = ErrOffline
 	case "too_old":
 		base = ErrTooOld
+	default:
+		if code, ok := parseHTTPStatus(o.Error); ok {
+			base = &StatusError{StatusCode: code}
+		}
 	}
 	return nil, false, replayedError{msg: o.Error, base: base}
+}
+
+func parseHTTPStatus(msg string) (int, bool) {
+	rest := ""
+	if strings.HasPrefix(msg, "HTTP ") {
+		rest = msg[len("HTTP "):]
+	} else if idx := strings.Index(msg, ": HTTP "); idx >= 0 {
+		rest = msg[idx+len(": HTTP "):]
+	} else {
+		return 0, false
+	}
+	if len(rest) < 3 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest[:3])
+	if err != nil || n < 100 || n > 599 {
+		return 0, false
+	}
+	if len(rest) > 3 && rest[3] >= '0' && rest[3] <= '9' {
+		return 0, false
+	}
+	return n, true
 }

@@ -422,3 +422,81 @@ func TestPrepareAppInput_capturesWebInfBeansXML(t *testing.T) {
 		t.Errorf("EAR: WebInfBeansXMLs = %v, want one.war!/WEB-INF/applicationContext.xml", pe.WebInfBeansXMLs)
 	}
 }
+
+func TestPrepareAppInput_decompressionLimits(t *testing.T) {
+	origXML, origApp, origArchive := maxXMLEntryBytes, maxAppEntryBytes, maxNestedArchiveBytes
+	t.Cleanup(func() {
+		maxXMLEntryBytes = origXML
+		maxAppEntryBytes = origApp
+		maxNestedArchiveBytes = origArchive
+	})
+
+	t.Run("xml entry over limit", func(t *testing.T) {
+		maxXMLEntryBytes = 16
+		war := filepath.Join(t.TempDir(), "app.war")
+		writeZip(t, war, map[string][]byte{
+			"WEB-INF/classes/com/example/App.class": []byte("ok"),
+			"WEB-INF/web.xml":                       bytes.Repeat([]byte("a"), 32),
+		})
+		if _, err := PrepareAppInput(war); err == nil || !strings.Contains(err.Error(), "decompression limit") {
+			t.Fatalf("PrepareAppInput(war) err = %v, want decompression limit error", err)
+		}
+		maxXMLEntryBytes = origXML
+	})
+
+	t.Run("class entry over limit", func(t *testing.T) {
+		maxAppEntryBytes = 8
+		fat := filepath.Join(t.TempDir(), "app.jar")
+		writeZip(t, fat, map[string][]byte{
+			"BOOT-INF/classes/com/example/App.class": bytes.Repeat([]byte("b"), 16),
+		})
+		if _, err := PrepareAppInput(fat); err == nil || !strings.Contains(err.Error(), "decompression limit") {
+			t.Fatalf("PrepareAppInput(fat) err = %v, want decompression limit error", err)
+		}
+		maxAppEntryBytes = origApp
+	})
+
+	t.Run("extracted jar over limit", func(t *testing.T) {
+		maxNestedArchiveBytes = 16
+		fat := filepath.Join(t.TempDir(), "app.jar")
+		writeZip(t, fat, map[string][]byte{
+			"BOOT-INF/classes/com/example/App.class": []byte("ok"),
+			"BOOT-INF/lib/dep-1.0.jar":               bytes.Repeat([]byte("c"), 32),
+		})
+		if _, err := PrepareAppInput(fat); err == nil || !strings.Contains(err.Error(), "decompression limit") {
+			t.Fatalf("PrepareAppInput(dep) err = %v, want decompression limit error", err)
+		}
+		maxNestedArchiveBytes = origArchive
+	})
+
+	t.Run("nested war over limit", func(t *testing.T) {
+		maxNestedArchiveBytes = 16
+		ear := filepath.Join(t.TempDir(), "app.ear")
+		writeZip(t, ear, map[string][]byte{
+			"META-INF/application.xml": []byte("<application/>"),
+			"app.war":                  bytes.Repeat([]byte("d"), 32),
+		})
+		if _, err := PrepareAppInput(ear); err == nil || !strings.Contains(err.Error(), "decompression limit") {
+			t.Fatalf("PrepareAppInput(ear) err = %v, want decompression limit error", err)
+		}
+		maxNestedArchiveBytes = origArchive
+	})
+
+	t.Run("FindBeansXML warns when xml over limit", func(t *testing.T) {
+		maxXMLEntryBytes = 16
+		jar := filepath.Join(t.TempDir(), "beans.jar")
+		writeZip(t, jar, map[string][]byte{
+			"applicationContext.xml": []byte(`<beans><bean id="x"/></beans>`),
+		})
+		found, warnings, err := FindBeansXML(jar)
+		if err != nil {
+			t.Fatalf("FindBeansXML: %v", err)
+		}
+		if len(found) != 0 {
+			t.Errorf("found = %v, want empty when XML exceeds limit", found)
+		}
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "decompression limit") {
+			t.Errorf("warnings = %v, want decompression limit warning", warnings)
+		}
+	})
+}

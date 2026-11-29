@@ -30,10 +30,11 @@ import (
 //
 // Successful network responses go through the run's HTTP cache as before.
 type centralClient struct {
-	cache     *httpcache.Cache
-	base      string // repository root the URLs start with
-	local     string // local Maven repository root, "" = none
-	userAgent string
+	cache      *httpcache.Cache
+	httpClient *http.Client
+	base       string // repository root the URLs start with
+	local      string // local Maven repository root, "" = none
+	userAgent  string
 
 	mu      sync.Mutex
 	failed  map[string]error
@@ -71,7 +72,11 @@ func (c *centralClient) fetch(ctx context.Context, url string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", c.userAgent)
-	b, err := httpcache.Fetch(http.DefaultClient, c.cache, httpcache.Key("GET", url), httpcache.KindForURL(url), req)
+	client := c.httpClient
+	if client == nil {
+		client = httpcache.DefaultHTTPClient()
+	}
+	b, err := httpcache.Fetch(client, c.cache, httpcache.Key("GET", url), httpcache.KindForURL(url), req)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
@@ -80,7 +85,7 @@ func (c *centralClient) fetch(ctx context.Context, url string) ([]byte, error) {
 			c.failed = map[string]error{}
 		}
 		c.failed[url] = err
-		if strings.Contains(err.Error(), "HTTP 429") && strings.HasPrefix(url, c.base) {
+		if httpcache.HasStatus(err, http.StatusTooManyRequests) && strings.HasPrefix(url, c.base) {
 			c.limited = fmt.Errorf("%w: %s answered HTTP 429 earlier in this run", errRateLimited, c.base)
 		}
 		return nil, err
