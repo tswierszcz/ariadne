@@ -57,9 +57,8 @@ func bfsKeep(g *callgraph.Graph, roots []uint32, isSink func(id uint32) bool, ke
 		queue = append(queue, r)
 	}
 
-	for len(queue) > 0 {
-		u := queue[0]
-		queue = queue[1:]
+	for head := 0; head < len(queue); head++ {
+		u := queue[head]
 		if isSink(u) {
 			continue
 		}

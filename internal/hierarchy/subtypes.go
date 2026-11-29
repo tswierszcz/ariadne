@@ -20,9 +20,8 @@ func (h *Hierarchy) Subtypes(fqcn string) []string {
 	visited := map[string]bool{fqcn: true}
 	var out []string
 	queue := append([]string(nil), h.direct[fqcn]...)
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
+	for head := 0; head < len(queue); head++ {
+		cur := queue[head]
 		if visited[cur] {
 			continue
 		}
