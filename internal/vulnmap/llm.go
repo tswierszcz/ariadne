@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ariadne/internal/httpcache"
 )
 
 const (
@@ -122,7 +124,7 @@ type llmClient struct {
 
 func newLLMClient(cfg LLMConfig, httpClient *http.Client) *llmClient {
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = httpcache.DefaultLLMHTTPClient()
 	}
 	return &llmClient{cfg: cfg, http: httpClient, sleep: sleepCtx}
 }

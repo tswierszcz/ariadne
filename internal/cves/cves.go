@@ -91,10 +91,10 @@ type Client struct {
 	Cache      *httpcache.Cache
 }
 
-// NewClient returns a Client with sensible defaults; httpClient may be nil
-// to use http.DefaultClient.
+// NewClient returns a Client with sensible defaults; HTTPClient defaults to
+// httpcache.DefaultHTTPClient().
 func NewClient(cache *httpcache.Cache) *Client {
-	return &Client{BaseURL: DefaultBaseURL, HTTPClient: http.DefaultClient, Cache: cache}
+	return &Client{BaseURL: DefaultBaseURL, HTTPClient: httpcache.DefaultHTTPClient(), Cache: cache}
 }
 
 // Resolve looks up every unique package:version in gavs against OSV and
@@ -170,7 +170,7 @@ func (c *Client) ResolveAll(ctx context.Context, gavs []input.GAV) (Resolution, 
 // its own (HTTP 404 → not found, not an error).
 func (c *Client) fetchOptional(ctx context.Context, id string) (osvVuln, bool, error) {
 	v, err := c.fetchOne(ctx, id)
-	if err != nil && strings.Contains(err.Error(), "HTTP 404") {
+	if httpcache.HasStatus(err, http.StatusNotFound) {
 		return osvVuln{}, false, nil
 	}
 	return v, err == nil, err

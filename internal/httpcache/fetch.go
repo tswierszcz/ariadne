@@ -168,8 +168,31 @@ func fetch(client *http.Client, cache *Cache, key string, kind Kind, req *http.R
 	return fresh, &m, nil
 }
 
+// StatusError is returned when an HTTP response has a non-2xx status code
+// other than 304 Not Modified.
+type StatusError struct {
+	Method     string
+	URL        string
+	StatusCode int
+	Body       string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.URL, e.StatusCode, e.Body)
+}
+
+// HasStatus reports whether err (including a replayed httpcache error) carries
+// HTTP status code.
+func HasStatus(err error, code int) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.StatusCode == code
+}
+
 // do performs req; a 304 is returned as a response with a nil body.
 func do(client *http.Client, req *http.Request) ([]byte, *http.Response, error) {
+	if client == nil {
+		client = DefaultHTTPClient()
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s %s: %w", req.Method, req.URL, err)
@@ -183,7 +206,12 @@ func do(client *http.Client, req *http.Request) ([]byte, *http.Response, error) 
 		return nil, resp, nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, fmt.Errorf("%s %s: HTTP %d: %s", req.Method, req.URL, resp.StatusCode, truncate(body, 500))
+		return nil, nil, &StatusError{
+			Method:     req.Method,
+			URL:        req.URL.String(),
+			StatusCode: resp.StatusCode,
+			Body:       truncate(body, 500),
+		}
 	}
 	return body, resp, nil
 }

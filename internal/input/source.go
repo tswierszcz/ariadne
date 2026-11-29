@@ -89,6 +89,36 @@ const (
 	webXMLEntryName     = "WEB-INF/web.xml"
 )
 
+// Decompression caps guard against malformed or zip-bomb archives when
+// reading entries into memory or extracting nested jars (vars for tests).
+var (
+	maxXMLEntryBytes      int64 = 32 << 20  // 32 MiB per XML descriptor/config
+	maxAppEntryBytes      int64 = 64 << 20  // 64 MiB per class/resource entry
+	maxNestedArchiveBytes int64 = 512 << 20 // 512 MiB per nested WAR/JAR
+)
+
+func readLimited(r io.Reader, limit int64, name string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s exceeds %d-byte decompression limit", name, limit)
+	}
+	return data, nil
+}
+
+func copyLimited(dst io.Writer, src io.Reader, limit int64, name string) error {
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return fmt.Errorf("%s exceeds %d-byte decompression limit", name, limit)
+	}
+	return nil
+}
+
 // readZipEntryBytes reads one zip entry's full bytes by exact name
 // (FRAMEWORKS F1's own WEB-INF/web.xml capture). ok is false, with no
 // error, when no entry with that name exists — most archives simply
@@ -103,8 +133,8 @@ func readZipEntryBytes(files []*zip.File, name string) ([]byte, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		defer rc.Close()
-		data, err := io.ReadAll(rc)
+		data, err := readLimited(rc, maxXMLEntryBytes, name)
+		rc.Close()
 		if err != nil {
 			return nil, false, err
 		}
@@ -247,7 +277,7 @@ func webInfBeansXMLs(files []*zip.File, prefix string) (map[string][]byte, error
 		if err != nil {
 			return nil, fmt.Errorf("opening %s%s: %w", prefix, name, err)
 		}
-		data, err := io.ReadAll(rc)
+		data, err := readLimited(rc, maxXMLEntryBytes, prefix+name)
 		rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("reading %s%s: %w", prefix, name, err)
@@ -419,7 +449,7 @@ func readNestedZip(f *zip.File) ([]*zip.File, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(rc)
+	data, err := readLimited(rc, maxNestedArchiveBytes, f.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -440,8 +470,7 @@ func copyZipEntry(zw *zip.Writer, f *zip.File, newName string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(w, rc)
-	return err
+	return copyLimited(w, rc, maxAppEntryBytes, f.Name)
 }
 
 func extractZipEntry(f *zip.File, destPath string) error {
@@ -454,9 +483,12 @@ func extractZipEntry(f *zip.File, destPath string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	_, err = io.Copy(out, rc)
-	return err
+	if err := copyLimited(out, rc, maxNestedArchiveBytes, f.Name); err != nil {
+		out.Close()
+		os.Remove(destPath)
+		return err
+	}
+	return out.Close()
 }
 
 // packDirAsJar walks dir and writes every file into a new jar at
@@ -530,7 +562,7 @@ func FindBeansXML(appClassesJar string) (map[string][]byte, []string, error) {
 			warnings = append(warnings, fmt.Sprintf("opening %s in %s: %v", f.Name, appClassesJar, err))
 			continue
 		}
-		data, err := io.ReadAll(rc)
+		data, err := readLimited(rc, maxXMLEntryBytes, f.Name)
 		rc.Close()
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("reading %s in %s: %v", f.Name, appClassesJar, err))
