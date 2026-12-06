@@ -87,7 +87,7 @@ func (s *specializer) clone(orig uint32, recv string) uint32 {
 	if id, ok := s.memo[cx]; ok {
 		return id
 	}
-	id := s.g.AddClone(orig)
+	id := s.g.AddClone(orig, recv)
 	s.memo[cx] = id
 	s.queue = append(s.queue, cx)
 	return id

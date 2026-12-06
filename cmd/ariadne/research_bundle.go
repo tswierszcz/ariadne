@@ -30,7 +30,10 @@ func writeResearchBundle(st researchState, log func(string, ...any)) (string, er
 	collectResearchComponents(st, &recs, &limits)
 	classSHA, classInst, shadowed := collectResearchClasses(st, &recs, &limits)
 
-	nodeID := buildResearchNodeIDs(st)
+	nodeID, err := buildResearchNodeIDs(st)
+	if err != nil {
+		return "", err
+	}
 	keep := computeResearchScope(st, &limits)
 
 	if err := collectResearchNodes(st, nodeID, keep, classSHA, classInst, &recs, &limits, log); err != nil {
@@ -143,20 +146,35 @@ func collectResearchClasses(st researchState, recs *research.Records, limits *[]
 	return classSHA, classInst, shadowed
 }
 
-func buildResearchNodeIDs(st researchState) []string {
+func specializationReceiver(st researchState, id uint32) string {
+	if recv := st.g.CloneReceiver(id); recv != "" {
+		return recv
+	}
+	return strings.Join(st.apiInherited[id], ",")
+}
+
+func buildResearchNodeIDs(st researchState) ([]string, error) {
 	g := st.g
 	n := g.NodeCount()
 	nodeID := make([]string, n)
+	seen := make(map[string]uint32, n)
 	for id := 0; id < n; id++ {
-		key := g.Key(uint32(id))
-		if o := g.Origin(uint32(id)); o != uint32(id) {
-			recv := strings.Join(st.apiInherited[uint32(id)], ",")
-			nodeID[id] = rid("n-", key, "@", recv)
+		uid := uint32(id)
+		key := g.Key(uid)
+		var nid string
+		if o := g.Origin(uid); o != uid {
+			recv := specializationReceiver(st, uid)
+			nid = rid("n-", key, "@", recv)
 		} else {
-			nodeID[id] = rid("n-", key)
+			nid = rid("n-", key)
 		}
+		if prev, dup := seen[nid]; dup {
+			return nil, fmt.Errorf("duplicate research node id %s for method %s (graph nodes %d and %d)", nid, key, prev, uid)
+		}
+		seen[nid] = uid
+		nodeID[id] = nid
 	}
-	return nodeID
+	return nodeID, nil
 }
 
 func computeResearchScope(st researchState, limits *[]string) []bool {
@@ -277,7 +295,7 @@ func collectResearchNodes(st researchState, nodeID []string, keep []bool, classS
 		if o := g.Origin(uint32(id)); o != uint32(id) {
 			node.NodeKind = "receiver_specialization"
 			node.CanonicalNodeID = nodeID[o]
-			recv := strings.Join(st.apiInherited[uint32(id)], ",")
+			recv := specializationReceiver(st, uint32(id))
 			if recv == "" {
 				recv = "unknown"
 			}

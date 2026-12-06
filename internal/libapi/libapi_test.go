@@ -182,6 +182,9 @@ func TestSpecialize(t *testing.T) {
 			if g.Origin(r) == r || len(byClone[r]) != 1 {
 				t.Fatalf("root %d for %s is not a single-class copy", r, replace)
 			}
+			if got := g.CloneReceiver(r); got != byClone[r][0] {
+				t.Errorf("CloneReceiver(%d) = %q, want %q", r, got, byClone[r][0])
+			}
 			copies[byClone[r][0]] = r
 		}
 		if inherited[r] != nil {
