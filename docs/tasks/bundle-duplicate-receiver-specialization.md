@@ -1,6 +1,8 @@
 # Zadanie: powtórzone node_id węzłów `receiver_specialization` w bundlu research
 
-Status: otwarte · Zgłoszone: 2026-12-06 (pilotaż Tekmerion W3-3, AntiSamy 1.6.6.1)
+Status: zrobione · Zgłoszone: 2026-12-06 (pilotaż Tekmerion W3-3, AntiSamy 1.6.6.1)
+
+Naprawa (wariant a): `callgraph.Graph` zapisuje typ odbiorcy przy `AddClone` (dostępny przez `CloneReceiver`), a `buildResearchNodeIDs` i `collectResearchNodes` używają go do wyznaczenia unikalnego `node_id` i `receiver_type` również dla tranzytywnych specjalizacji nieobecnych w `apiInherited`, z zabezpieczeniem zwracającym błąd z nazwą metody przy kolizji `node_id`.
 
 ## Objaw
 

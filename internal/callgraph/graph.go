@@ -249,20 +249,22 @@ type Graph struct {
 	// runs in this analysis (CutSitesAfter).
 	siteCuts map[uint32]int
 	// origin[clone] is the method a receiver-specialized copy stands for
-	// (AddClone); clones[orig] lists its copies in creation order.
-	origin map[uint32]uint32
-	clones map[uint32][]uint32
+	// (AddClone); clones[orig] lists its copies in creation order;
+	// cloneReceiver[clone] records the receiver class it specializes for.
+	origin        map[uint32]uint32
+	clones        map[uint32][]uint32
+	cloneReceiver map[uint32]string
 }
 
-// AddClone adds a copy of method orig with no edges and returns its id
-// (LIBRARY_MODE lb2-4: the method run on a known receiver class, whose
-// calls on `this` dispatch from that class). The copy renders as orig's
-// key, but lookups by name or key (ID, IDsByName, IDOfKey) still return
-// orig: a consumer folds a copy into its original with Origin. Add its
-// edges with SetCloneEdges.
-func (g *Graph) AddClone(orig uint32) uint32 {
+// AddClone adds a copy of method orig specialized for receiver with no
+// edges and returns its id (LIBRARY_MODE lb2-4: the method run on a known
+// receiver class, whose calls on `this` dispatch from that class). The
+// copy renders as orig's key, but lookups by name or key (ID, IDsByName,
+// IDOfKey) still return orig: a consumer folds a copy into its original
+// with Origin. Add its edges with SetCloneEdges.
+func (g *Graph) AddClone(orig uint32, receiver string) uint32 {
 	if g.origin == nil {
-		g.origin, g.clones = map[uint32]uint32{}, map[uint32][]uint32{}
+		g.origin, g.clones, g.cloneReceiver = map[uint32]uint32{}, map[uint32][]uint32{}, map[uint32]string{}
 	}
 	orig = g.Origin(orig)
 	id := uint32(len(g.keys))
@@ -270,6 +272,9 @@ func (g *Graph) AddClone(orig uint32) uint32 {
 	g.adjacency = append(g.adjacency, nil)
 	g.origin[id] = orig
 	g.clones[orig] = append(g.clones[orig], id)
+	if receiver != "" {
+		g.cloneReceiver[id] = receiver
+	}
 	return id
 }
 
@@ -289,6 +294,10 @@ func (g *Graph) Origin(id uint32) uint32 {
 	}
 	return id
 }
+
+// CloneReceiver returns the receiver class a clone specializes for, or
+// empty when id is not a clone or has no recorded receiver.
+func (g *Graph) CloneReceiver(id uint32) string { return g.cloneReceiver[id] }
 
 // Clones lists orig's AddClone copies.
 func (g *Graph) Clones(orig uint32) []uint32 { return g.clones[orig] }
