@@ -312,6 +312,13 @@ func (b *Bundle) assessModel(m *ModelAssessment, matched []int32, reach []bool, 
 // edge id. It is a reverse BFS from the targets per (pass, CHA) variant.
 // Only nodes the roots reach (reach, the shared forward pass) can lie on
 // a root's path, so the reverse search does not leave them.
+//
+// When the bundle carries dispatch edges, entries also computes the
+// all-paths client_dispatch and supplied_dispatch flags per root and
+// ensures each witness avoids dispatch edges whenever the corresponding
+// flag is false (avoid-both > avoid-supplied > avoid-client > avoid-none,
+// taking precedence over app_only > full so witness edges stay consistent
+// with the full-graph flags).
 func (b *Bundle) entries(matched []int32, roots []int32, reach []bool, lim EffectiveLimits, charge func(int) bool) ([]EntryEvidence, int, bool, string) {
 	fw := b.frameworkNodes()
 	isTarget := make([]bool, len(b.Nodes))
@@ -360,6 +367,14 @@ func (b *Bundle) entries(matched []int32, roots []int32, reach []bool, lim Effec
 		}
 	}
 	if complete && b.idx.hasDispatch && len(out) > 0 {
+		usedClient := make([]bool, len(out))
+		usedSupplied := make([]bool, len(out))
+		for i := range out {
+			usedClient[i] = out[i].ClientDispatch
+			usedSupplied[i] = out[i].SuppliedDispatch
+		}
+		var nextNoClient, nextNoSupplied []int
+		var visNoClient, visNoSupplied []bool
 		for _, flag := range []string{"client", "supplied"} {
 			keep := func(e int) bool {
 				ed := b.Edges[e]
@@ -371,7 +386,12 @@ func (b *Bundle) entries(matched []int32, roots []int32, reach []bool, lim Effec
 				}
 				return !ed.SuppliedDispatch
 			}
-			_, vis, ok := b.reverse(matched, keep, charge)
+			next, vis, ok := b.reverse(matched, keep, charge)
+			if flag == "client" {
+				nextNoClient, visNoClient = next, vis
+			} else {
+				nextNoSupplied, visNoSupplied = next, vis
+			}
 			for i := range out {
 				p := b.idx.nodePos[out[i].RootNodeID]
 				needs := !vis[p] || !ok
@@ -387,8 +407,145 @@ func (b *Bundle) entries(matched []int32, roots []int32, reach []bool, lim Effec
 				break
 			}
 		}
+		if complete {
+			var needRepair []int
+			for i := range out {
+				if (!out[i].ClientDispatch && usedClient[i]) || (!out[i].SuppliedDispatch && usedSupplied[i]) {
+					needRepair = append(needRepair, i)
+				}
+			}
+			if len(needRepair) > 0 {
+				complete, reason = b.repairDispatchWitnesses(out, needRepair, matched, reach, fw, isTarget, lim, charge, nextNoClient, visNoClient, nextNoSupplied, visNoSupplied)
+			}
+		}
 	}
 	return out, len(out), complete, reason
+}
+
+// repairDispatchWitnesses replaces witnesses whose path traverses a
+// client_dispatch or supplied_dispatch edge even though the entry's
+// all-paths flag is false (a dispatch-avoiding path exists in the graph).
+// Preference order: avoid-both > avoid-supplied > avoid-client, each
+// crossed with (app_only > full) and (noCHA > CHA). Dispatch avoidance
+// takes precedence over app_only > full so that a witness never contradicts
+// the entry's full-graph all-paths flags when the dispatch-avoiding path
+// runs through framework nodes.
+func (b *Bundle) repairDispatchWitnesses(
+	out []EntryEvidence,
+	needRepair []int,
+	matched []int32,
+	reach []bool,
+	fw []bool,
+	isTarget []bool,
+	lim EffectiveLimits,
+	charge func(int) bool,
+	nextNoClient []int, visNoClient []bool,
+	nextNoSupplied []int, visNoSupplied []bool,
+) (bool, string) {
+	type tier struct {
+		avoidClient   bool
+		avoidSupplied bool
+	}
+	var tiers []tier
+	if b.idx.hasClientDispatch && b.idx.hasSuppliedDispatch {
+		tiers = append(tiers, tier{true, true})
+	}
+	if b.idx.hasSuppliedDispatch {
+		tiers = append(tiers, tier{false, true})
+	}
+	if b.idx.hasClientDispatch {
+		tiers = append(tiers, tier{true, false})
+	}
+	type passVariant struct {
+		pass  string
+		noCHA bool
+	}
+	passes := []passVariant{{"app_only", true}, {"app_only", false}, {"full", true}, {"full", false}}
+
+	pending := make(map[int]bool, len(needRepair))
+	for _, idx := range needRepair {
+		pending[idx] = true
+	}
+	eligible := func(t tier) bool {
+		for idx := range pending {
+			if (!t.avoidClient || !out[idx].ClientDispatch) && (!t.avoidSupplied || !out[idx].SuppliedDispatch) {
+				return true
+			}
+		}
+		return false
+	}
+	apply := func(next []int, vis []bool, pass string) {
+		for idx := range pending {
+			r := b.idx.nodePos[out[idx].RootNodeID]
+			if !vis[r] {
+				continue
+			}
+			w := b.witness(r, next, isTarget, pass, lim)
+			w.ClientDispatch = out[idx].ClientDispatch
+			w.SuppliedDispatch = out[idx].SuppliedDispatch
+			out[idx] = w
+			delete(pending, idx)
+		}
+	}
+
+	complete := true
+	reason := ""
+	for _, t := range tiers {
+		if !eligible(t) {
+			continue
+		}
+		for _, pv := range passes {
+			if !eligible(t) {
+				break
+			}
+			// Reuse the full-graph dispatch-avoiding BFS results already computed.
+			if pv.pass == "full" && !pv.noCHA && !t.avoidClient && t.avoidSupplied {
+				apply(nextNoSupplied, visNoSupplied, "full")
+				continue
+			}
+			if pv.pass == "full" && !pv.noCHA && t.avoidClient && !t.avoidSupplied {
+				apply(nextNoClient, visNoClient, "full")
+				continue
+			}
+			keep := func(e int) bool {
+				ed := b.Edges[e]
+				if !reach[b.idx.nodePos[ed.From]] {
+					return false
+				}
+				if t.avoidClient && ed.ClientDispatch {
+					return false
+				}
+				if t.avoidSupplied && ed.SuppliedDispatch {
+					return false
+				}
+				if pv.noCHA && ed.Basis == "cha" {
+					return false
+				}
+				if pv.pass == "app_only" && fw[b.idx.nodePos[ed.From]] {
+					return false
+				}
+				return true
+			}
+			next, vis, ok := b.reverse(matched, keep, charge)
+			apply(next, vis, pv.pass)
+			if !ok {
+				complete = false
+				reason = "max_work_units ended while selecting dispatch-avoiding witnesses; the entries found so far are valid witnesses."
+				for idx := range pending {
+					r := b.idx.nodePos[out[idx].RootNodeID]
+					switch {
+					case !out[idx].SuppliedDispatch && visNoSupplied[r]:
+						out[idx] = b.witness(r, nextNoSupplied, isTarget, "full", lim)
+					case !out[idx].ClientDispatch && visNoClient[r]:
+						out[idx] = b.witness(r, nextNoClient, isTarget, "full", lim)
+					}
+					delete(pending, idx)
+				}
+				return complete, reason
+			}
+		}
+	}
+	return complete, reason
 }
 
 // reverse is a BFS from the targets over incoming edges keep admits;
@@ -430,12 +587,19 @@ func (b *Bundle) witness(r int32, next []int, isTarget []bool, pass string, lim 
 	nodes := []string{b.Nodes[r].NodeID}
 	var edges []string
 	chars := map[string]bool{}
+	var usedClient, usedSupplied bool
 	cur := r
 	for !isTarget[cur] {
 		e := next[cur]
 		ed := b.Edges[e]
 		edges = append(edges, ed.EdgeID)
 		chars[ed.Character] = true
+		if ed.ClientDispatch {
+			usedClient = true
+		}
+		if ed.SuppliedDispatch {
+			usedSupplied = true
+		}
 		cur = b.idx.nodePos[ed.To]
 		nodes = append(nodes, ed.To)
 	}
@@ -455,7 +619,7 @@ func (b *Bundle) witness(r int32, next []int, isTarget []bool, pass string, lim 
 			ch = append(ch, c)
 		}
 	}
-	return EntryEvidence{RootNodeID: b.Nodes[r].NodeID, Pass: pass, Path: p, Character: ch}
+	return EntryEvidence{RootNodeID: b.Nodes[r].NodeID, Pass: pass, Path: p, Character: ch, ClientDispatch: usedClient, SuppliedDispatch: usedSupplied}
 }
 
 // evidence collects the records a reachability response must carry.

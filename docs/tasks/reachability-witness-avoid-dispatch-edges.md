@@ -1,6 +1,8 @@
 # Zadanie: ścieżka-świadek w `reachability` nie unika krawędzi dispatch spójnie z flagami
 
-Status: do zrobienia · Zgłoszone: 2026-12-07 (pilotaż Tekmerion W3-3, Spring Data JPA 1.10.2, query-injection / CVE-2016-6652)
+Status: zrobione · Zgłoszone: 2026-12-07 (pilotaż Tekmerion W3-3, Spring Data JPA 1.10.2, query-injection / CVE-2016-6652)
+
+Naprawa: `witness()` w `internal/research/query_reach.go` rejestruje użycie krawędzi `client_dispatch`/`supplied_dispatch` wzdłuż całej ścieżki; w `entries()` po obliczeniu flag all-paths wpisy z rozbieżnością są naprawiane przez `repairDispatchWitnesses` w kolejności `avoid-both > avoid-supplied > avoid-client` (skrzyżowanej z `app_only > full` i `noCHA > CHA`, przy czym unikanie dispatch przeważa nad `app_only > full`, uzgadniając zakres ze self-checkiem all-paths w `check.go`). `index.go` śledzi osobno `hasClientDispatch` i `hasSuppliedDispatch`, a faza naprawy reużywa `nextNoSupplied`/`nextNoClient` z fazy klasyfikacji.
 
 ## Objaw
 
