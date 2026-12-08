@@ -17,9 +17,11 @@ type index struct {
 	rootNodePos  []int32 // sorted by node id
 	byMethodID   map[string][]int32
 	specsOf      map[string][]int32 // canonical node id -> its specialization nodes
-	classByName  map[string][]int   // binary class name -> class records
-	hasDispatch  bool               // some edge is a client or supplied dispatch edge
-	globalGapIDs []string
+	classByName         map[string][]int // binary class name -> class records
+	hasDispatch         bool             // some edge is a client or supplied dispatch edge
+	hasClientDispatch   bool             // some edge is a client dispatch edge
+	hasSuppliedDispatch bool             // some edge is a supplied dispatch edge
+	globalGapIDs        []string
 }
 
 func (b *Bundle) buildIndex() error {
@@ -116,7 +118,12 @@ func (b *Bundle) buildIndex() error {
 		}
 		x.out[f] = append(x.out[f], i)
 		x.in[t] = append(x.in[t], i)
-		if e.ClientDispatch || e.SuppliedDispatch {
+		if e.ClientDispatch {
+			x.hasClientDispatch = true
+			x.hasDispatch = true
+		}
+		if e.SuppliedDispatch {
+			x.hasSuppliedDispatch = true
 			x.hasDispatch = true
 		}
 	}
